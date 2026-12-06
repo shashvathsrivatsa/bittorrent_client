@@ -1,48 +1,14 @@
 use crate::*;
 
-// ——— Peer ———————————————————————————————————————————————————————————————————————————————————————————————————————————
+// ——— Peer Message ———————————————————————————————————————————————————————————————————————————————————————————————————
 
-pub async fn peer_protocol(
+pub async fn peer_message(
     torrent: &Torrent,
-    peer: SocketAddr,
-    info_hash: &[u8],
-    peer_id: &[u8],
-) -> Result<(), std::io::Error> {
+    connection: &mut Connection,
+) -> Result<(), anyhow::Error> {
     println!();
-    println!("Peer IP: {}", peer);
-    println!("Peer location: {}", peer.geolocate());
-
-    // Handshake - send
-    let mut stream = std::net::TcpStream::connect_timeout(&peer, Duration::from_secs(5))?;
-    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-
-    let mut req: Vec<u8> = Vec::new();
-    req.extend_from_slice(&19u8.to_be_bytes());               // length prefix
-    req.extend_from_slice("BitTorrent protocol".as_bytes());  // protocol
-    req.extend_from_slice(&0u64.to_be_bytes());               // buffer
-    req.extend_from_slice(info_hash);                         // info_hash
-    req.extend_from_slice(peer_id);                           // peer_id
-    stream.write_all(&req).unwrap();
-    println!("Sent handshake");
-
-    // Handshake - receive
-    let mut buf = [0u8; 32_768];
-    let mut n = stream.read(&mut buf)?;
-
-    let clean_buf = |n: &mut usize, buf: &mut [u8], used_bytes: usize| {
-        (used_bytes..*n).for_each(|i| buf[i - used_bytes] = buf[i]);
-        *n -= used_bytes;
-    };
-
-    while n < 68 {
-        n += stream.read(&mut buf[n..])?;
-    }
-
-    let info_hash_recv: &[u8] = &buf[28..48];
-    if info_hash_recv != info_hash { panic!("Malformed peer handshake response"); }
-
-    println!("Handshake successful");
-    clean_buf(&mut n, &mut buf, 68);
+    println!("Peer IP: {}", connection.ip);
+    println!("Peer location: {}", connection.ip.geolocate());
 
     // State
     let mut bitfield: Vec<u8> = Vec::new();
@@ -59,37 +25,31 @@ pub async fn peer_protocol(
     // Message
     // ↓ Bitfield, ↑ Interest, ↓ Unchoke, ↑ Request, ↓ Piece, (↑ Request, ↓ Piece)...
     loop { 
-        while n < 4 {
-            n += stream.read(&mut buf[n..])?;
-        }
+        connection.read(4).await?;
+        let msg_length = u32::from_be_bytes(connection.buffer[0..4].try_into().unwrap()) as usize;
+        connection.read(4 + msg_length as usize).await?;
 
-        let msg_length = u32::from_be_bytes(buf[0..4].try_into().unwrap()) as usize;
-
-        while n < 4 + msg_length as usize {
-            n += stream.read(&mut buf[n..])?;
-        }
-
-        let msg_type = buf[4];
-        let msg = &buf[5..(4 + msg_length)];
+        let msg_type = connection.buffer[4];
+        let msg = &connection.buffer[5..(4 + msg_length)];
 
         match msg_type {
 
             // Choke
             0 => {
                 println!("Choked");
-                clean_buf(&mut n, &mut buf, 4 + msg_length);
+                connection.clean_buf(4 + msg_length);
             }
 
             // Unchoke
             1 => {
                 println!("Unchoked");
 
-                for _ in 0..128 {
-                    next_block(torrent, &mut peer_state, &mut stream);
+                for _ in 0..1 {
+                    next_block(torrent, &mut peer_state, &mut connection.stream).await;
                 }
 
                 peer_state.timestamp_reset = Instant::now();
-                clean_buf(&mut n, &mut buf, 4 + msg_length);
+                connection.clean_buf(4 + msg_length);
             }
 
             // Have
@@ -107,7 +67,7 @@ pub async fn peer_protocol(
                     bitfield.iter().map(|byte| byte.count_ones()).sum::<u32>().separate_with_commas()
                 );
 
-                clean_buf(&mut n, &mut buf, 4 + msg_length);
+                connection.clean_buf(4 + msg_length);
             }
 
             // Bitfield
@@ -120,14 +80,13 @@ pub async fn peer_protocol(
                     bitfield.iter().map(|byte| byte.count_ones()).sum::<u32>().separate_with_commas()
                 );
 
-                // TODO only send interest if peer has something you don't have
                 let mut req: Vec<u8> = Vec::new();
                 req.extend_from_slice(&1u32.to_be_bytes());  // msg_length
                 req.extend_from_slice(&2u8.to_be_bytes());   // msg_type - interested
-                stream.write_all(&req).unwrap();
+                connection.stream.write_all(&req).await?;
                 println!("Sent interest");
 
-                clean_buf(&mut n, &mut buf, 4 + msg_length);
+                connection.clean_buf(4 + msg_length);
             }
 
             // Piece
@@ -151,14 +110,14 @@ pub async fn peer_protocol(
                         _ => eprintln!("\x1b[0;31m{e}\x1b[0m"),
                     }
                 }
-                next_block(torrent, &mut peer_state, &mut stream);
 
-                clean_buf(&mut n, &mut buf, 4 + msg_length);
+                next_block(torrent, &mut peer_state, &mut connection.stream).await;
+                connection.clean_buf(4 + msg_length);
             }
 
             // Unknown
             _ => {
-                println!("{:?}", &buf[..n]);
+                println!("{:?}", &connection.buffer[..connection.buffer_len]);
                 panic!("Unknown message type: {}", msg_type)
             }
         };
@@ -217,7 +176,7 @@ fn handle_block(torrent: &Torrent, peer_state: &mut PeerState, block: &[u8]) -> 
     Ok(())
 }
 
-fn next_block(torrent: &Torrent, peer_state: &mut PeerState, stream: &mut std::net::TcpStream) {
+async fn next_block(torrent: &Torrent, peer_state: &mut PeerState, stream: &mut TcpStream) {
     let length = (torrent.piece_length - (peer_state.block_index * 16384)).min(16384);
 
     // TODO experiment with max request size
@@ -227,7 +186,7 @@ fn next_block(torrent: &Torrent, peer_state: &mut PeerState, stream: &mut std::n
     req.extend_from_slice(&(peer_state.piece_index as u32).to_be_bytes());          // piece index
     req.extend_from_slice(&(peer_state.block_index as u32 * 16384).to_be_bytes());  // begin
     req.extend_from_slice(&(length as u32).to_be_bytes());                          // length
-    stream.write_all(&req).unwrap();
+    stream.write_all(&req).await.unwrap();
     println!("Sent request: {}, {}", peer_state.piece_index, peer_state.block_index);
 
     let total_blocks = (torrent.piece_length as f64 / 16384.0).ceil() as usize;

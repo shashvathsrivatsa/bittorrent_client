@@ -4,6 +4,8 @@ Dynamic pipelining (adjust based on throughput)
 
 Vibe coded super tuff UI (x ui, globe, points on map per seeder, streaming packets)
 
+PEX + DHT (instead of tracker to get a LOT more peers)
+
 Optimize download speed
     - Goal: be faster than qBittorrent
     - It is on an individual basis (to increase your odds of being unchoked with that one peer, you gotta do some stuff)

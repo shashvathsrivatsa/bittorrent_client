@@ -4,6 +4,8 @@ use bittorrent::*;
 
 #[tokio::main]
 async fn main() {
+
+    // Metadata
     let data: Vec<u8> = std::fs::read("torrents/movie.torrent").unwrap();
 
     let parsed = parse(&data, &mut 0);
@@ -16,22 +18,50 @@ async fn main() {
     let info_hash: [u8; 20] = get_info_hash(&data);
     let peer_id: [u8; 20] = Sha1::digest("yoooo").into();
 
-    let mut peers = tracker(&torrent, &info_hash, &peer_id);
+    // Hit trackers
+    let peers = Arc::new(Mutex::new(Vec::<SocketAddr>::new()));
+
+    let handles: Vec<_> = std::iter::once(torrent.announce)
+        .chain(torrent.announce_list.iter().flatten().copied())
+        .map(|tracker| {
+            let peers = peers.clone();
+            let torrent = torrent.clone();
+
+            tokio::spawn(async move {
+                match tracker_protocol(tracker, &torrent, &info_hash, &peer_id) {
+                    Ok(peers_new) => {
+                        let mut peers = peers.lock().unwrap();
+                        peers_new.into_iter().for_each(|peer| peers.push(peer));
+                    },
+                    Err(e) => match e.to_string().as_str() {
+                        "Resource temporarily unavailable (os error 35)" => (),
+                        _ => panic!("{}", e.to_string()),
+                    }
+                }
+            })
+        })
+        .collect();
+
+    futures::future::join_all(handles).await;
+
+    let peers: Vec<SocketAddr> = peers.lock().unwrap().clone();
+    println!("Peers: {}", peers.len());
+
+    let main = async || {
 
     // Find responding peers
-    peers.shuffle(&mut thread_rng());
-    let responding_peers = Arc::new(Mutex::new(HashSet::new()));
+    let active_peers = Arc::new(Mutex::new(Vec::new()));
     println!();
 
     let handles: Vec<_> = peers.into_iter().map(|peer| {
-        let responding_peers = responding_peers.clone();
+        let active_peers = active_peers.clone();
         let info_hash = info_hash.clone();
         let peer_id = peer_id.clone();
 
         tokio::spawn(async move {
-            match peer_discover(peer, &info_hash, &peer_id).await {
-                Ok(_) => {
-                    responding_peers.lock().unwrap().insert(peer.clone());
+            match peer_handshake(peer, &info_hash, &peer_id).await {
+                Ok(connection) => {
+                    active_peers.lock().unwrap().push(connection);
                 },
                 Err(_) => (),
             };
@@ -40,43 +70,38 @@ async fn main() {
 
     futures::future::join_all(handles).await;
 
-    let responding_peers = responding_peers.lock().unwrap();
-    println!("Responding peers: {}", responding_peers.len());
+    let mut active_peers = active_peers.lock().unwrap();
+    println!("Responding peers: {}", active_peers.len());
+
+    // Piece allocation
+    // TODO: piece allocation
 
     // Download pieces
+    for i in (0..active_peers.len()).rev() {
+        let peer = &mut active_peers[i];
+
+        match peer_message(&torrent, peer).await {
+            Ok(_) => (),
+            Err(e) => match e.to_string().as_str() {
+                "deadline has elapsed" => eprintln!("deadline has elapsed"),
+                "Connection closed" => {
+                    eprintln!("Connection closed");
+                    active_peers.remove(i);
+                },
+                _ => panic!("{}", e.to_string()),
+            }
+        }
+    }
+    };
+
+    main().await;
 
     // std::fs::remove_dir_all("pieces").ok();
     // std::fs::create_dir_all("pieces").unwrap();    // move this into state creation when upgrade to async
     // // peer_protocol(&torrent, "92.253.215.19:33337".parse().unwrap(), &info_hash, &peer_id).unwrap();
-    // peer_discover("84.40.91.167:6881".parse().unwrap(), &info_hash, &peer_id).await.unwrap();
+    // let mut connection = peer_handshake("185.21.217.81:52479".parse().unwrap(), &info_hash, &peer_id).await.unwrap();
+    // peer_message(&torrent, &mut connection).await.unwrap();
 
     println!();
 }
 
-async fn peer_discover(peer: SocketAddr, info_hash: &[u8], peer_id: &[u8]) -> Result<(), anyhow::Error> {
-    let mut stream = timeout(Duration::from_secs(5), TcpStream::connect(peer)).await??;
-
-    let mut req: Vec<u8> = Vec::new();
-    req.extend_from_slice(&19u8.to_be_bytes());               // length prefix
-    req.extend_from_slice("BitTorrent protocol".as_bytes());  // protocol
-    req.extend_from_slice(&0u64.to_be_bytes());               // buffer
-    req.extend_from_slice(info_hash);                         // info_hash
-    req.extend_from_slice(peer_id);                           // peer_id
-    stream.write_all(&req).await?;
-
-    // Handshake - receive
-    let mut buf = [0u8; 32_768];
-    let mut n = timeout(Duration::from_secs(5), stream.read(&mut buf)).await??;
-
-    while n < 68 {
-        let read = timeout(Duration::from_secs(5), stream.read(&mut buf)).await??;
-        if read == 0 { return Err(anyhow!("Connection closed")); }
-        n += read;
-    }
-
-    let info_hash_recv: &[u8] = &buf[28..48];
-    if info_hash_recv != info_hash { return Err(anyhow!("Malformed peer handshake response")); }
-
-    println!("\x1b[0;32mHandshake successful\x1b[0m");
-    Ok(())
-}

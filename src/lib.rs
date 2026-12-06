@@ -11,7 +11,7 @@ pub mod protocols;
 pub use protocols::*;
 
 pub use std::{
-    collections::{ BTreeMap, HashSet },
+    collections::BTreeMap,
     fmt,
     io::{ Read, Write },
     net::{ Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket },
@@ -28,7 +28,6 @@ pub use tokio::{
 pub use anyhow::anyhow;
 pub use bytesize::ByteSize;
 pub use maxminddb::geoip2;
-pub use rand::{ Rng, seq::SliceRandom, thread_rng };
 pub use serde_json;
 pub use sha1::{ Sha1, Digest };
 pub use thousands::Separable;
