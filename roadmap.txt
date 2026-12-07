@@ -1,3 +1,5 @@
+Cargo publish
+
 Connect with VPN (prevent leaks)
 
 Dynamic pipelining (adjust based on throughput)

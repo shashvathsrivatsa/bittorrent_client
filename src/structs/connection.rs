@@ -4,21 +4,29 @@ use crate::*;
 
 pub struct Connection {
     pub ip: SocketAddr,
-    pub stream: TcpStream,
+    pub reader: OwnedReadHalf,
+    pub writer: Arc<Mutex<OwnedWriteHalf>>,
     pub buffer: [u8; 32_768],
     pub buffer_len: usize,
 }
 
 impl Connection {
     pub fn new(ip: SocketAddr, stream: TcpStream) -> Self {
-        Connection { ip, stream, buffer: [ 0u8; 32_768 ], buffer_len: 0 }
+        let (reader, writer) = stream.into_split();
+        Connection {
+            ip,
+            reader: reader,
+            writer: Arc::new(Mutex::new(writer)),
+            buffer: [0u8; 32_768],
+            buffer_len: 0,
+        }
     }
 
     pub async fn read(&mut self, bytes: usize) -> Result<(), anyhow::Error> {
         while self.buffer_len < bytes {
             let read = timeout(
                 Duration::from_secs(5),
-                self.stream.read(&mut self.buffer[self.buffer_len..]),
+                self.reader.read(&mut self.buffer[self.buffer_len..]),
             ).await??;
 
             if read == 0 { return Err(anyhow!("Connection closed")); }

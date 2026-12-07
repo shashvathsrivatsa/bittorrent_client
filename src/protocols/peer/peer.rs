@@ -21,7 +21,7 @@ impl Status {
 
 pub struct Peer {
     pub status: Arc<Mutex<Status>>,
-    pub connection: Connection,
+    pub writer: Arc<Mutex<OwnedWriteHalf>>,
     pub torrent: Torrent,
     pub have: Bitfield,
 
@@ -29,6 +29,7 @@ pub struct Peer {
     pub piece_idx: usize,
     pub block_idx: usize,
 
+    pub peer_ready: Arc<Notify>,
     pub piece_done: Arc<Notify>,
 
     pub pipeline: usize,
@@ -42,12 +43,13 @@ impl Peer {
 
         let peer = Arc::new(Mutex::new(Peer { 
             status,
-            connection,
+            writer: Arc::clone(&connection.writer),
             torrent,
             have,
             piece_buf,
             piece_idx: usize::MAX,
             block_idx: usize::MAX,
+            peer_ready: Arc::new(Notify::new()),
             piece_done: Arc::new(Notify::new()),
             pipeline: 1,
         }));
@@ -55,7 +57,7 @@ impl Peer {
         let peer_clone = Arc::clone(&peer);
 
         tokio::spawn(async move {
-            if let Err(e) = peer_clone.lock().await.listener().await {
+            if let Err(e) = listener(connection, peer_clone).await {
                 match e {
                     // TODO: handle dropped connections here - incomplete pieces
                     _ => panic!("{e}")
@@ -81,8 +83,7 @@ impl Peer {
 }
 
 pub async fn peer_handshake(peer: SocketAddr, info_hash: &[u8], peer_id: &[u8]) -> Result<Connection, anyhow::Error> {
-    let stream = timeout(Duration::from_secs(5), TcpStream::connect(peer)).await??;
-    let mut connection = Connection::new(peer, stream);
+    let mut stream = timeout(Duration::from_secs(5), TcpStream::connect(peer)).await??;
 
     // Send
     let mut req: Vec<u8> = Vec::new();
@@ -91,9 +92,10 @@ pub async fn peer_handshake(peer: SocketAddr, info_hash: &[u8], peer_id: &[u8]) 
     req.extend_from_slice(&0u64.to_be_bytes());               // buffer
     req.extend_from_slice(info_hash);                         // info_hash
     req.extend_from_slice(peer_id);                           // peer_id
-    connection.stream.write_all(&req).await?;
+    stream.write_all(&req).await?;
 
     // Receive
+    let mut connection = Connection::new(peer, stream);
     connection.read(68).await?;
     let info_hash_recv: &[u8] = &connection.buffer[28..48];
     if info_hash_recv != info_hash { return Err(anyhow!("Malformed peer handshake response")); }

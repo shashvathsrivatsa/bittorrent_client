@@ -2,5 +2,7 @@ pub mod peer;
 pub use peer::*;
 
 pub mod listener;
+pub use listener::*;
 
-pub mod download;
+pub mod downloader;
+pub use downloader::*;

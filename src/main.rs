@@ -6,7 +6,7 @@ use bittorrent::*;
 async fn main() {
 
     // Metadata
-    let data: Vec<u8> = std::fs::read("torrents/movie.torrent").unwrap();
+    let data: Vec<u8> = std::fs::read("torrents/elden-ring.torrent").unwrap();
 
     let parsed = parse(&data, &mut 0);
     let json: serde_json::Value = serde_json::from_str(&format!("{parsed}")).unwrap();
@@ -21,28 +21,28 @@ async fn main() {
     // Hit trackers
     let peers = Arc::new(Mutex::new(Vec::<SocketAddr>::new()));
 
-    let handles: Vec<_> = std::iter::once(torrent.announce)
-        .chain(torrent.announce_list.iter().flatten().copied())
-        .map(|tracker| {
-            let peers = peers.clone();
-            let torrent = torrent.clone();
+    // let handles: Vec<_> = std::iter::once(torrent.announce)
+    //     .chain(torrent.announce_list.iter().flatten().copied())
+    //     .map(|tracker| {
+    //         let peers = peers.clone();
+    //         let torrent = torrent.clone();
 
-            tokio::spawn(async move {
-                match tracker_protocol(tracker, &torrent, &info_hash, &peer_id) {
-                    Ok(peers_new) => {
-                        let mut peers = peers.lock().await;
-                        peers_new.into_iter().for_each(|peer| peers.push(peer));
-                    },
-                    Err(e) => match e.to_string().as_str() {
-                        "Resource temporarily unavailable (os error 35)" => (),
-                        _ => panic!("{}", e.to_string()),
-                    }
-                };
-            })
-        })
-        .collect();
+    //         tokio::spawn(async move {
+    //             match tracker_protocol(tracker, &torrent, &info_hash, &peer_id) {
+    //                 Ok(peers_new) => {
+    //                     let mut peers = peers.lock().await;
+    //                     peers_new.into_iter().for_each(|peer| peers.push(peer));
+    //                 },
+    //                 Err(e) => match e.to_string().as_str() {
+    //                     "Resource temporarily unavailable (os error 35)" => (),
+    //                     _ => panic!("{}", e.to_string()),
+    //                 }
+    //             };
+    //         })
+    //     })
+    //     .collect();
 
-    futures::future::join_all(handles).await;
+    // futures::future::join_all(handles).await;
 
     let peers: Vec<SocketAddr> = peers.lock().await.clone();
     println!("Peers: {}", peers.len());
@@ -59,11 +59,13 @@ async fn main() {
         let active_peers = active_peers.clone();
         let info_hash = info_hash.clone();
         let peer_id = peer_id.clone();
+        let torrent = torrent.clone();
 
         tokio::spawn(async move {
             match peer_handshake(peer, &info_hash, &peer_id).await {
                 Ok(connection) => {
-                    let peer = Peer::new(status, connection, torrent.clone());
+                    println!("{}", connection.ip);
+                    let peer = Peer::new(status, connection, torrent);
                     active_peers.lock().await.push(peer);
                 },
                 Err(_) => (),
@@ -75,13 +77,15 @@ async fn main() {
 
     let mut active_peers = active_peers.lock().await;
     println!("Responding peers: {}", active_peers.len());
+    panic!();
 
     // Download pieces
     // TODO: async this
     for i in (0..active_peers.len()).rev() {
-        let peer = &mut active_peers[i];
+        let peer = Arc::clone(&active_peers[i]);
+        println!("Starting peer 1");
 
-        match peer.download().await {
+        match downloader(peer).await {
             Ok(_) => (),
             Err(e) => match e.to_string().as_str() {
                 "deadline has elapsed" => eprintln!("deadline has elapsed"),
@@ -92,16 +96,19 @@ async fn main() {
                 _ => panic!("{}", e.to_string()),
             }
         }
+
+        panic!();
     }
     };
 
-    main().await;
+    // main().await;
 
-    // std::fs::remove_dir_all("pieces").ok();
-    // std::fs::create_dir_all("pieces").unwrap();    // move this into state creation when upgrade to async
-    // // peer_protocol(&torrent, "92.253.215.19:33337".parse().unwrap(), &info_hash, &peer_id).unwrap();
-    // let mut connection = peer_handshake("185.21.217.81:52479".parse().unwrap(), &info_hash, &peer_id).await.unwrap();
-    // peer_message(&torrent, &mut connection).await.unwrap();
+    std::fs::remove_dir_all("pieces").ok();
+    std::fs::create_dir_all("pieces").unwrap();    // move this into state creation when upgrade to async
+    let connection = peer_handshake("193.77.187.66:27391".parse().unwrap(), &info_hash, &peer_id).await.unwrap();
+    let status = Arc::new(Mutex::new(Status::new(torrent.piece_hashes.len())));
+    let peer = Peer::new(status.clone(), connection, torrent.clone());
+    downloader(peer).await.unwrap();
 
     println!();
 }

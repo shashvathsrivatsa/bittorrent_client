@@ -21,7 +21,7 @@ pub use std::{
 };
 
 pub use tokio::{
-    net::TcpStream,
+    net::{ TcpStream, tcp::{ OwnedReadHalf, OwnedWriteHalf } },
     io::{ AsyncReadExt, AsyncWriteExt },
     time::timeout,
     sync::{ Mutex, Notify },
