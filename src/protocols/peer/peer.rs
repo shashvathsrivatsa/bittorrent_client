@@ -1,0 +1,104 @@
+use crate::*;
+
+// ——— Peer ———————————————————————————————————————————————————————————————————————————————————————————————————————————
+
+pub struct Status {
+    pub incomplete_pieces: Vec<(usize, Vec<u8>)>,
+    pub done: Bitfield,
+    pub working: Bitfield,
+}
+
+impl Status {
+    pub fn new(piece_count: usize) -> Self {
+        let bytes = (piece_count as f64 / 8.0).ceil() as usize;
+        Status {
+            incomplete_pieces: vec![],
+            done: Bitfield { bitfield: vec![0u8; bytes] },
+            working: Bitfield { bitfield: vec![0u8; bytes] },
+        }
+    }
+}
+
+pub struct Peer {
+    pub status: Arc<Mutex<Status>>,
+    pub connection: Connection,
+    pub torrent: Torrent,
+    pub have: Bitfield,
+
+    pub piece_buf: Vec<u8>,
+    pub piece_idx: usize,
+    pub block_idx: usize,
+
+    pub piece_done: Arc<Notify>,
+
+    pub pipeline: usize,
+}
+
+impl Peer {
+    pub fn new(status: Arc<Mutex<Status>>, connection: Connection, torrent: Torrent) -> Arc<Mutex<Self>> {
+        let piece_buf = Vec::with_capacity(torrent.piece_length);
+        let bytes = (torrent.piece_hashes.len() as f64 / 8.0).ceil() as usize;
+        let have = Bitfield { bitfield: vec![0u8; bytes] };
+
+        let peer = Arc::new(Mutex::new(Peer { 
+            status,
+            connection,
+            torrent,
+            have,
+            piece_buf,
+            piece_idx: usize::MAX,
+            block_idx: usize::MAX,
+            piece_done: Arc::new(Notify::new()),
+            pipeline: 1,
+        }));
+
+        let peer_clone = Arc::clone(&peer);
+
+        tokio::spawn(async move {
+            if let Err(e) = peer_clone.lock().await.listener().await {
+                match e {
+                    // TODO: handle dropped connections here - incomplete pieces
+                    _ => panic!("{e}")
+                };
+            }
+        });
+
+        peer
+    }
+
+    pub fn piece_len(&self) -> usize {
+        if self.piece_idx == self.torrent.piece_hashes.len() - 1 {
+            let total_len = match &self.torrent.content {
+                FileType::SingleFile(len) => *len,
+                FileType::MultiFile(files) => files.iter().map(|file| file.length).sum(),
+            };
+            let rem = total_len % self.torrent.piece_length;
+            if rem == 0 { self.torrent.piece_length } else { rem }
+        } else {
+            self.torrent.piece_length
+        }
+    }
+}
+
+pub async fn peer_handshake(peer: SocketAddr, info_hash: &[u8], peer_id: &[u8]) -> Result<Connection, anyhow::Error> {
+    let stream = timeout(Duration::from_secs(5), TcpStream::connect(peer)).await??;
+    let mut connection = Connection::new(peer, stream);
+
+    // Send
+    let mut req: Vec<u8> = Vec::new();
+    req.extend_from_slice(&19u8.to_be_bytes());               // length prefix
+    req.extend_from_slice("BitTorrent protocol".as_bytes());  // protocol
+    req.extend_from_slice(&0u64.to_be_bytes());               // buffer
+    req.extend_from_slice(info_hash);                         // info_hash
+    req.extend_from_slice(peer_id);                           // peer_id
+    connection.stream.write_all(&req).await?;
+
+    // Receive
+    connection.read(68).await?;
+    let info_hash_recv: &[u8] = &connection.buffer[28..48];
+    if info_hash_recv != info_hash { return Err(anyhow!("Malformed peer handshake response")); }
+
+    println!("\x1b[0;32mHandshake successful\x1b[0m");
+    connection.clean_buf(68);
+    Ok(connection)
+}

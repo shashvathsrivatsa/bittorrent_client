@@ -30,30 +30,32 @@ async fn main() {
             tokio::spawn(async move {
                 match tracker_protocol(tracker, &torrent, &info_hash, &peer_id) {
                     Ok(peers_new) => {
-                        let mut peers = peers.lock().unwrap();
+                        let mut peers = peers.lock().await;
                         peers_new.into_iter().for_each(|peer| peers.push(peer));
                     },
                     Err(e) => match e.to_string().as_str() {
                         "Resource temporarily unavailable (os error 35)" => (),
                         _ => panic!("{}", e.to_string()),
                     }
-                }
+                };
             })
         })
         .collect();
 
     futures::future::join_all(handles).await;
 
-    let peers: Vec<SocketAddr> = peers.lock().unwrap().clone();
+    let peers: Vec<SocketAddr> = peers.lock().await.clone();
     println!("Peers: {}", peers.len());
 
     let main = async || {
 
     // Find responding peers
-    let active_peers = Arc::new(Mutex::new(Vec::new()));
+    let status = Arc::new(Mutex::new(Status::new(torrent.piece_hashes.len())));
+    let active_peers = Arc::new(Mutex::new(Vec::<_>::new()));
     println!();
 
     let handles: Vec<_> = peers.into_iter().map(|peer| {
+        let status = status.clone();
         let active_peers = active_peers.clone();
         let info_hash = info_hash.clone();
         let peer_id = peer_id.clone();
@@ -61,7 +63,8 @@ async fn main() {
         tokio::spawn(async move {
             match peer_handshake(peer, &info_hash, &peer_id).await {
                 Ok(connection) => {
-                    active_peers.lock().unwrap().push(connection);
+                    let peer = Peer::new(status, connection, torrent.clone());
+                    active_peers.lock().await.push(peer);
                 },
                 Err(_) => (),
             };
@@ -70,17 +73,15 @@ async fn main() {
 
     futures::future::join_all(handles).await;
 
-    let mut active_peers = active_peers.lock().unwrap();
+    let mut active_peers = active_peers.lock().await;
     println!("Responding peers: {}", active_peers.len());
 
-    // Piece allocation
-    // TODO: piece allocation
-
     // Download pieces
+    // TODO: async this
     for i in (0..active_peers.len()).rev() {
         let peer = &mut active_peers[i];
 
-        match peer_message(&torrent, peer).await {
+        match peer.download().await {
             Ok(_) => (),
             Err(e) => match e.to_string().as_str() {
                 "deadline has elapsed" => eprintln!("deadline has elapsed"),

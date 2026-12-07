@@ -15,7 +15,8 @@ pub use std::{
     fmt,
     io::{ Read, Write },
     net::{ Ipv4Addr, SocketAddr, ToSocketAddrs, UdpSocket },
-    sync::{ Arc, Mutex },
+    ops::Deref,
+    sync::Arc,
     time::{ Duration, Instant },
 };
 
@@ -23,6 +24,7 @@ pub use tokio::{
     net::TcpStream,
     io::{ AsyncReadExt, AsyncWriteExt },
     time::timeout,
+    sync::{ Mutex, Notify },
 };
 
 pub use anyhow::anyhow;
