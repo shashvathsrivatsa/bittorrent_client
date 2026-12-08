@@ -25,7 +25,7 @@ impl Bitfield {
     pub fn zero(&mut self, idx: usize) {
         let byte_idx = idx / 8;
         let bit_idx = 7 - idx % 8;
-        self.bitfield[byte_idx] |= 0 << bit_idx;
+        self.bitfield[byte_idx] &= !(1 << bit_idx);
     }
 
     pub fn merge(&mut self, other: &[u8]) {
@@ -40,7 +40,7 @@ impl Bitfield {
         let byte_idx = piece_idx / 8;
         let bit_idx = 7 - piece_idx % 8;
         let byte = self.bitfield[byte_idx];
-        let bit = (byte & (1 << (7 - bit_idx))) >> (7 - bit_idx);
+        let bit = (byte >> bit_idx) & 1;
         bit
     }
 

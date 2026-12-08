@@ -20,6 +20,8 @@ impl Status {
 }
 
 pub struct Peer {
+    pub peer_id: String,
+
     pub status: Arc<Mutex<Status>>,
     pub writer: Arc<Mutex<OwnedWriteHalf>>,
     pub torrent: Torrent,
@@ -42,11 +44,12 @@ impl Peer {
         let bytes = (torrent.piece_hashes.len() as f64 / 8.0).ceil() as usize;
         let have = Bitfield { bitfield: vec![0u8; bytes] };
 
-        let mut log = File::create(format!("logs/{}.log", connection.ip)).unwrap();
-        writeln!(log, "{}", connection.ip).unwrap();
-        writeln!(log, "{}", connection.ip.geolocate()).unwrap();
+        let log = File::create(format!("logs/{}.log", connection.ip)).unwrap();
+        writeln!(&log, "{}", connection.ip).unwrap();
+        writeln!(&log, "{}", connection.ip.geolocate()).unwrap();
 
         let peer = Arc::new(Mutex::new(Peer { 
+            peer_id: connection.ip.to_string(),
             status,
             writer: Arc::clone(&connection.writer),
             torrent,
@@ -63,9 +66,32 @@ impl Peer {
         let peer_clone = Arc::clone(&peer);
 
         tokio::spawn(async move {
-            if let Err(e) = listener(connection, peer_clone).await {
-                match e {
-                    // TODO: handle dropped connections here - incomplete pieces
+            if let Err(e) = listener(connection, &peer_clone).await {
+                match e.to_string().as_str() {
+                    "deadline has elapsed" | "Connection closed" => {
+                        let peer = peer_clone.lock().await;
+                        let mut status = peer.status.lock().await;
+
+                        if peer.piece_buf.len() == 0 {
+                            if peer.piece_idx != usize::MAX { status.working.zero(peer.piece_idx); }
+                            writeln!(&peer.log, "Peer dropped (useless)").unwrap();
+                            std::fs::rename(
+                                format!("logs/{}.log", peer.peer_id),
+                                format!("logs/dropped-useless/{}.log", peer.peer_id),
+                            ).unwrap();
+
+                        } else {
+                            status.incomplete_pieces.push((peer.piece_idx, peer.piece_buf.clone()));
+                            writeln!(&peer.log, "Peer dropped").unwrap();
+                            std::fs::rename(
+                                format!("logs/{}.log", peer.peer_id),
+                                format!("logs/dropped/{}.log", peer.peer_id),
+                            ).unwrap();
+
+                        }
+
+                        return;
+                    },
                     _ => panic!("{e}")
                 };
             }

@@ -1,8 +1,8 @@
+Revive dropped peers
+
 Cargo publish
 
 Connect with VPN (prevent leaks)
-
-Dynamic pipelining (adjust based on throughput)
 
 Vibe coded super tuff UI (x ui, globe, points on map per seeder, streaming packets)
 
@@ -20,6 +20,4 @@ Optimize download speed
         - Number of upload slots you offer (if you implement generous unchoking yourself, more peers reciprocate back to you)
         - Raw connection count / parallelism
         - qBittorrent (features included) - request pipelining, rarest-first piece selection, endgame mode, µTP (uTorrent Transport Protocol - a congestion-aware alternative to raw TCP), DHT, PEX, connection management across many peers
-
-Bittorrent v2
 

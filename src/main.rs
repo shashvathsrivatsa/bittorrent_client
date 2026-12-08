@@ -44,18 +44,18 @@ async fn main() {
 
     futures::future::join_all(handles).await;
 
-    let peers: Vec<SocketAddr> = peers.lock().await.clone();
+    let mut peers: Vec<SocketAddr> = peers.lock().await.clone();
+    peers.sort();
+    peers.dedup();
     println!("Peers: {}", peers.len());
-
-    let main = async || {
 
     // Find responding peers
     std::fs::remove_dir_all("logs").ok();
-    std::fs::create_dir_all("logs").unwrap();
+    std::fs::create_dir_all("logs/dropped").unwrap();
+    std::fs::create_dir_all("logs/dropped-useless").unwrap();
 
     let status = Arc::new(Mutex::new(Status::new(torrent.piece_hashes.len())));
     let active_peers = Arc::new(Mutex::new(Vec::<_>::new()));
-    println!();
 
     let handles: Vec<_> = peers.into_iter().map(|peer| {
         let status = status.clone();
@@ -77,41 +77,30 @@ async fn main() {
 
     futures::future::join_all(handles).await;
 
-    let mut active_peers = active_peers.lock().await;
+    let active_peers: Vec<_> = active_peers.lock().await.clone();
     println!("Responding peers: {}", active_peers.len());
+    println!("Downloading...");
 
     // Download pieces
-    // TODO: async this
     std::fs::remove_dir_all("pieces").ok();
-    std::fs::create_dir_all("pieces").unwrap();    // move this into state creation when upgrade to async
+    std::fs::create_dir_all("pieces").unwrap();
 
-    for i in (0..active_peers.len()).rev() {
-        let peer = Arc::clone(&active_peers[i]);
-        println!("Starting peer 1");
-
-        match downloader(peer).await {
-            Ok(_) => (),
-            Err(e) => match e.to_string().as_str() {
-                "deadline has elapsed" => eprintln!("deadline has elapsed"),
-                "Connection closed" => {
-                    eprintln!("Connection closed");
-                    active_peers.remove(i);
-                },
-                _ => panic!("{}", e.to_string()),
+    let handles: Vec<_> = active_peers.into_iter().map(|peer| {
+        tokio::spawn(async move {
+            match downloader(peer).await {
+                Ok(_) => (),
+                Err(e) => match e.to_string().as_str() {
+                    "deadline has elapsed" => eprintln!("deadline has elapsed"),
+                    "Connection closed" => {
+                        panic!("Connection closed");
+                    },
+                    _ => panic!("{}", e.to_string()),
+                }
             }
-        }
+        })
+    }).collect();
 
-        panic!();
-    }
-    };
+    futures::future::join_all(handles).await;
 
-    main().await;
-
-    // let connection = peer_handshake("193.77.187.66:27391".parse().unwrap(), &info_hash, &peer_id).await.unwrap();
-    // let status = Arc::new(Mutex::new(Status::new(torrent.piece_hashes.len())));
-    // let peer = Peer::new(status.clone(), connection, torrent.clone());
-    // downloader(peer).await.unwrap();
-
-    println!();
 }
 
