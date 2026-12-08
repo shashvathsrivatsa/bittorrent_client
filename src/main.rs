@@ -6,6 +6,12 @@ use bittorrent::*;
 async fn main() {
 
     // Metadata
+    std::fs::remove_dir_all("logs").ok();
+    std::fs::create_dir_all("logs/dropped").unwrap();
+    std::fs::create_dir_all("logs/dropped-useless").unwrap();
+    std::fs::remove_dir_all("pieces").ok();
+    std::fs::create_dir_all("pieces").unwrap();
+
     let data: Vec<u8> = std::fs::read("torrents/elden-ring.torrent").unwrap();
 
     let parsed = parse(&data, &mut 0);
@@ -50,10 +56,6 @@ async fn main() {
     println!("Peers: {}", peers.len());
 
     // Find connected peers
-    std::fs::remove_dir_all("logs").ok();
-    std::fs::create_dir_all("logs/dropped").unwrap();
-    std::fs::create_dir_all("logs/dropped-useless").unwrap();
-
     let status = Arc::new(Mutex::new(Status::new(torrent.piece_hashes.len())));
     let connected_peers = Arc::new(Mutex::new(Vec::<_>::new()));
 
@@ -82,9 +84,6 @@ async fn main() {
     println!("Downloading...");
 
     // Download pieces
-    std::fs::remove_dir_all("pieces").ok();
-    std::fs::create_dir_all("pieces").unwrap();
-
     let handles: Vec<_> = connected_peers.into_iter().map(|peer| {
         tokio::spawn(async move {
             match downloader(peer).await {
