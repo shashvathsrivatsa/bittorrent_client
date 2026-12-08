@@ -49,17 +49,17 @@ async fn main() {
     peers.dedup();
     println!("Peers: {}", peers.len());
 
-    // Find responding peers
+    // Find connected peers
     std::fs::remove_dir_all("logs").ok();
     std::fs::create_dir_all("logs/dropped").unwrap();
     std::fs::create_dir_all("logs/dropped-useless").unwrap();
 
     let status = Arc::new(Mutex::new(Status::new(torrent.piece_hashes.len())));
-    let active_peers = Arc::new(Mutex::new(Vec::<_>::new()));
+    let connected_peers = Arc::new(Mutex::new(Vec::<_>::new()));
 
     let handles: Vec<_> = peers.into_iter().map(|peer| {
         let status = status.clone();
-        let active_peers = active_peers.clone();
+        let connected_peers = connected_peers.clone();
         let info_hash = info_hash.clone();
         let peer_id = peer_id.clone();
         let torrent = torrent.clone();
@@ -68,7 +68,7 @@ async fn main() {
             match peer_handshake(peer, &info_hash, &peer_id).await {
                 Ok(connection) => {
                     let peer = Peer::new(status, connection, torrent);
-                    active_peers.lock().await.push(peer);
+                    connected_peers.lock().await.push(peer);
                 },
                 Err(_) => (),
             };
@@ -77,15 +77,15 @@ async fn main() {
 
     futures::future::join_all(handles).await;
 
-    let active_peers: Vec<_> = active_peers.lock().await.clone();
-    println!("Responding peers: {}", active_peers.len());
+    let connected_peers: Vec<_> = connected_peers.lock().await.clone();
+    println!("Connected peers: {}", connected_peers.len());
     println!("Downloading...");
 
     // Download pieces
     std::fs::remove_dir_all("pieces").ok();
     std::fs::create_dir_all("pieces").unwrap();
 
-    let handles: Vec<_> = active_peers.into_iter().map(|peer| {
+    let handles: Vec<_> = connected_peers.into_iter().map(|peer| {
         tokio::spawn(async move {
             match downloader(peer).await {
                 Ok(_) => (),

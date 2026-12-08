@@ -13,14 +13,14 @@ pub async fn downloader(peer: Arc<Mutex<Peer>>) -> Result<(), anyhow::Error> {
             let mut peer = peer.lock().await;
             let mut status = peer.status.lock().await;
             if status.incomplete_pieces.len() == 0 { break; }
-            let (piece_idx, piece_buf) = status.incomplete_pieces.pop().unwrap();
+            let (piece_buf, piece_idx, block_idx) = status.incomplete_pieces.pop().unwrap();
             drop(status);
 
             if peer.have.get(piece_idx) != 0 { 
                 writeln!(&peer.log, "Downloading incomplete pieces...")?;
                 peer.piece_buf = piece_buf;
                 peer.piece_idx = piece_idx;
-                peer.block_idx = 0;
+                peer.block_idx = block_idx;
 
                 peer.request_next_block().await?;
 

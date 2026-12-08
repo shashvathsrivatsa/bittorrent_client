@@ -3,7 +3,7 @@ use crate::*;
 // ——— Peer ———————————————————————————————————————————————————————————————————————————————————————————————————————————
 
 pub struct Status {
-    pub incomplete_pieces: Vec<(usize, Vec<u8>)>,
+    pub incomplete_pieces: Vec<(Vec<u8>, usize, usize)>,
     pub done: Bitfield,
     pub working: Bitfield,
 }
@@ -81,7 +81,7 @@ impl Peer {
                             ).unwrap();
 
                         } else {
-                            status.incomplete_pieces.push((peer.piece_idx, peer.piece_buf.clone()));
+                            status.incomplete_pieces.push((peer.piece_buf.clone(), peer.piece_idx, peer.block_idx));
                             writeln!(&peer.log, "Peer dropped").unwrap();
                             std::fs::rename(
                                 format!("logs/{}.log", peer.peer_id),
