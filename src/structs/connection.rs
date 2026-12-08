@@ -14,7 +14,7 @@ impl Connection {
     pub fn new(ip: SocketAddr, stream: TcpStream) -> Self {
         let (reader, writer) = stream.into_split();
         Connection {
-            ip,
+            ip: ip,
             reader: reader,
             writer: Arc::new(Mutex::new(writer)),
             buffer: [0u8; 32_768],

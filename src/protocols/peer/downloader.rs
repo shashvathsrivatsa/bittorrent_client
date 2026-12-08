@@ -6,8 +6,6 @@ pub async fn downloader(peer: Arc<Mutex<Peer>>) -> Result<(), anyhow::Error> {
     let peer_ready = Arc::clone(&peer.lock().await.peer_ready);
     peer_ready.notified().await;
 
-    println!("downloading");
-
     loop {
 
         // Download all incomplete pieces
@@ -23,7 +21,7 @@ pub async fn downloader(peer: Arc<Mutex<Peer>>) -> Result<(), anyhow::Error> {
                 peer.piece_idx = piece_idx;
                 peer.block_idx = 0;
 
-                peer.request_next_block().await;
+                peer.request_next_block().await?;
 
                 let notify = peer.piece_done.clone();
                 drop(peer);
@@ -51,7 +49,7 @@ pub async fn downloader(peer: Arc<Mutex<Peer>>) -> Result<(), anyhow::Error> {
                 peer.piece_idx = piece_idx;
                 peer.block_idx = 0;
 
-                peer.request_next_block().await;
+                peer.request_next_block().await?;
 
                 let notify = peer.piece_done.clone();
                 drop(peer);
@@ -63,15 +61,15 @@ pub async fn downloader(peer: Arc<Mutex<Peer>>) -> Result<(), anyhow::Error> {
 }
 
 impl Peer {
-    pub async fn request_next_block(&mut self) {
+    pub async fn request_next_block(&mut self) -> Result<(), anyhow::Error> {
         let max_req = 16384;    // later experiment with max request size
 
         // Piece not started
-        if self.piece_idx == usize::MAX { return; }
+        if self.piece_idx == usize::MAX { return Ok(()); }
 
         // Piece done
         let block_count = (self.piece_len() as f64 / 16384.0).ceil() as usize;
-        if self.block_idx == block_count - 1 { return; }
+        if self.block_idx == block_count - 1 { return Ok(()); }
 
         // Send request
         let length = (self.torrent.piece_length - (self.block_idx * max_req)).min(max_req);
@@ -83,8 +81,9 @@ impl Peer {
         req.extend_from_slice(&(self.block_idx as u32 * max_req as u32).to_be_bytes());  // begin
         req.extend_from_slice(&(length as u32).to_be_bytes());                           // length
         self.writer.lock().await.write_all(&req).await.unwrap();
-        println!("Sent request: {}, {}", self.piece_idx, self.block_idx);
+        writeln!(self.log, "Sent request: {}, {}", self.piece_idx, self.block_idx)?;
 
         self.block_idx += 1;
+        Ok(())
     }
 }

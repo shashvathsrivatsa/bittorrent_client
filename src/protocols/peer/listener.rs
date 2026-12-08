@@ -3,9 +3,6 @@ use crate::*;
 // ——— Listener ———————————————————————————————————————————————————————————————————————————————————————————————————————
 
 pub async fn listener(mut connection: Connection, peer: Arc<Mutex<Peer>>) -> Result<(), anyhow::Error> {
-    println!("{}", connection.ip);
-    println!("{}", connection.ip.geolocate());
-
     loop {
         connection.read(4).await?;
         let msg_len = u32::from_be_bytes(connection.buffer[0..4].try_into().unwrap()) as usize;
@@ -20,7 +17,7 @@ pub async fn listener(mut connection: Connection, peer: Arc<Mutex<Peer>>) -> Res
             // Choke
             // do nothing
             0 => {
-                println!("Choked");
+                writeln!(peer.log, "Choked")?;
                 peer.block_idx = peer.block_idx.saturating_sub(peer.pipeline);
                 connection.clean_buf(4 + msg_len);
             }
@@ -29,10 +26,10 @@ pub async fn listener(mut connection: Connection, peer: Arc<Mutex<Peer>>) -> Res
             // next block
             // TODO: dynamic pipelining
             1 => {
-                println!("Unchoked");
+                writeln!(peer.log, "Unchoked")?;
 
                 for _ in 0..peer.pipeline {
-                    peer.request_next_block().await;
+                    peer.request_next_block().await?;
                 }
 
                 connection.clean_buf(4 + msg_len);
@@ -43,7 +40,8 @@ pub async fn listener(mut connection: Connection, peer: Arc<Mutex<Peer>>) -> Res
             4 => {
                 let piece_idx = u32::from_be_bytes(msg.try_into().unwrap()) as usize;
                 peer.have.one(piece_idx);
-                println!("Have received ({} pieces)", peer.have.total().separate_with_commas());
+                let pieces_have = peer.have.total().separate_with_commas();
+                writeln!(peer.log, "Have received ({} pieces)", pieces_have)?;
                 connection.clean_buf(4 + msg_len);
             }
 
@@ -51,14 +49,15 @@ pub async fn listener(mut connection: Connection, peer: Arc<Mutex<Peer>>) -> Res
             // merge self.have
             5 => {
                 peer.have.merge(msg);
-                println!("Bitfield received ({} pieces)", peer.have.total().separate_with_commas());
+                let pieces_have = peer.have.total().separate_with_commas();
+                writeln!(peer.log, "Bitfield received ({} pieces)", pieces_have)?;
                 peer.peer_ready.notify_one();
 
                 let mut req: Vec<u8> = Vec::new();
                 req.extend_from_slice(&1u32.to_be_bytes());  // msg_len
                 req.extend_from_slice(&2u8.to_be_bytes());   // msg_type - interested
                 connection.writer.lock().await.write_all(&req).await?;
-                println!("Sent interest");
+                writeln!(peer.log, "Sent interest")?;
 
                 connection.clean_buf(4 + msg_len);
             }
@@ -69,7 +68,7 @@ pub async fn listener(mut connection: Connection, peer: Arc<Mutex<Peer>>) -> Res
                 let begin_recv = u32::from_be_bytes(msg[4..8].try_into().unwrap());
                 let block = &msg[8..];
                 let block_idx = begin_recv / block.len() as u32;
-                println!("Block received: {}, {}, {}", piece_idx_recv, block_idx, block.len());
+                writeln!(peer.log, "Block received: {}, {}, {}", piece_idx_recv, block_idx, block.len())?;
 
                 // Update piece buffer
                 peer.piece_buf.extend_from_slice(block);    // TODO: don't push, insert at the right slice
@@ -101,13 +100,13 @@ pub async fn listener(mut connection: Connection, peer: Arc<Mutex<Peer>>) -> Res
                 }
 
                 // Next block
-                peer.request_next_block().await;
+                peer.request_next_block().await?;
                 connection.clean_buf(4 + msg_len);
             }
 
             // Unknown
             _ => {
-                println!("{:?}", &connection.buffer[..connection.buffer_len]);
+                writeln!(peer.log, "{:?}", &connection.buffer[..connection.buffer_len])?;
                 panic!("Unknown message type: {}", msg_type)
             }
         };

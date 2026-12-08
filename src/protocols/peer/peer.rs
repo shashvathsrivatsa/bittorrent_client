@@ -33,6 +33,7 @@ pub struct Peer {
     pub piece_done: Arc<Notify>,
 
     pub pipeline: usize,
+    pub log: File,
 }
 
 impl Peer {
@@ -40,6 +41,10 @@ impl Peer {
         let piece_buf = Vec::with_capacity(torrent.piece_length);
         let bytes = (torrent.piece_hashes.len() as f64 / 8.0).ceil() as usize;
         let have = Bitfield { bitfield: vec![0u8; bytes] };
+
+        let mut log = File::create(format!("logs/{}.log", connection.ip)).unwrap();
+        writeln!(log, "{}", connection.ip).unwrap();
+        writeln!(log, "{}", connection.ip.geolocate()).unwrap();
 
         let peer = Arc::new(Mutex::new(Peer { 
             status,
@@ -52,6 +57,7 @@ impl Peer {
             peer_ready: Arc::new(Notify::new()),
             piece_done: Arc::new(Notify::new()),
             pipeline: 1,
+            log,
         }));
 
         let peer_clone = Arc::clone(&peer);
@@ -100,7 +106,6 @@ pub async fn peer_handshake(peer: SocketAddr, info_hash: &[u8], peer_id: &[u8]) 
     let info_hash_recv: &[u8] = &connection.buffer[28..48];
     if info_hash_recv != info_hash { return Err(anyhow!("Malformed peer handshake response")); }
 
-    println!("\x1b[0;32mHandshake successful\x1b[0m");
     connection.clean_buf(68);
     Ok(connection)
 }

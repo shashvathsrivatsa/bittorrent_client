@@ -50,6 +50,9 @@ async fn main() {
     let main = async || {
 
     // Find responding peers
+    std::fs::remove_dir_all("logs").ok();
+    std::fs::create_dir_all("logs").unwrap();
+
     let status = Arc::new(Mutex::new(Status::new(torrent.piece_hashes.len())));
     let active_peers = Arc::new(Mutex::new(Vec::<_>::new()));
     println!();
@@ -64,7 +67,6 @@ async fn main() {
         tokio::spawn(async move {
             match peer_handshake(peer, &info_hash, &peer_id).await {
                 Ok(connection) => {
-                    println!("{}", connection.ip);
                     let peer = Peer::new(status, connection, torrent);
                     active_peers.lock().await.push(peer);
                 },
@@ -80,6 +82,9 @@ async fn main() {
 
     // Download pieces
     // TODO: async this
+    std::fs::remove_dir_all("pieces").ok();
+    std::fs::create_dir_all("pieces").unwrap();    // move this into state creation when upgrade to async
+
     for i in (0..active_peers.len()).rev() {
         let peer = Arc::clone(&active_peers[i]);
         println!("Starting peer 1");
@@ -102,8 +107,6 @@ async fn main() {
 
     main().await;
 
-    // std::fs::remove_dir_all("pieces").ok();
-    // std::fs::create_dir_all("pieces").unwrap();    // move this into state creation when upgrade to async
     // let connection = peer_handshake("193.77.187.66:27391".parse().unwrap(), &info_hash, &peer_id).await.unwrap();
     // let status = Arc::new(Mutex::new(Status::new(torrent.piece_hashes.len())));
     // let peer = Peer::new(status.clone(), connection, torrent.clone());

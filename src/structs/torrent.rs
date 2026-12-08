@@ -17,11 +17,11 @@ pub struct Torrent {
 #[derive(Debug, Clone)]
 pub enum FileType {
     SingleFile(usize),
-    MultiFile(Vec<File>)
+    MultiFile(Vec<TorrentFile>)
 }
 
 #[derive(Debug, Clone)]
-pub struct File {
+pub struct TorrentFile {
     pub length: usize,
     pub path: Vec<String>,
 }
@@ -70,7 +70,7 @@ impl Torrent {
             Some(files) => {
                 let BencodeValue::List(files) = files else { panic!(); };
 
-                let files: Vec<File> = files.into_iter().map(|file| {
+                let files: Vec<TorrentFile> = files.into_iter().map(|file| {
                     let BencodeValue::Dict(file) = file else { panic!(); };
 
                     let BencodeValue::Int(length) = file.get("length".as_bytes()).unwrap() else { panic!(); };
@@ -83,7 +83,7 @@ impl Torrent {
                         String::from_utf8(sub_path.clone()).unwrap()
                     }).collect();
 
-                    File { length, path }
+                    TorrentFile { length, path }
                 }).collect();
 
                 FileType::MultiFile(files)
